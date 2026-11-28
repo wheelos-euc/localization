@@ -1,0 +1,136 @@
+syntax = "proto2";
+
+package wheelos.indoor_localization;
+
+message IndoorRegionPoint {
+  required double x = 1;
+  required double y = 2;
+  required double z = 3;
+}
+
+message IndoorRegionalSearch {
+  required IndoorRegionPoint field_minimum = 1;
+  required IndoorRegionPoint field_maximum = 2;
+  required IndoorRegionPoint search_minimum = 3;
+  required IndoorRegionPoint search_maximum = 4;
+  required IndoorRegionPoint observed_minimum = 5;
+  required IndoorRegionPoint observed_maximum = 6;
+  required double yaw_minimum_rad = 7;
+  required double yaw_maximum_rad = 8;
+  required double tilt_qx = 9;
+  required double tilt_qy = 10;
+  required double tilt_qz = 11;
+  required double tilt_qw = 12;
+  required double field_resolution_m = 13;
+  required double distance_sigma_m = 14;
+  required double inlier_distance_m = 15;
+}
+
+message IndoorTileMap {
+  required string manifest_path = 1;
+  required string manifest_sha256 = 2;
+  required uint32 maximum_snapshot_points = 3;
+}
+
+message IndoorGroundConstraint {
+  required bool map_up_declared = 1;
+  required double base_height_m = 2;
+  required double roll_rad = 3;
+  required double pitch_rad = 4;
+  required double weight = 5;
+  required double maximum_height_error_m = 6;
+  required double maximum_tilt_error_rad = 7;
+  required double maximum_match_age_sec = 8;
+}
+
+message IndoorSubmapSearch {
+  required IndoorRegionPoint translation_step_m = 1;
+  required double yaw_step_rad = 2;
+  required uint32 maximum_grid_poses = 3;
+  required uint32 grid_poses_per_scan = 4;
+  required uint32 coarse_points = 5;
+  required double coarse_minimum_overlap = 6;
+  required double minimum_observed_fraction = 7;
+  required uint32 maximum_candidates = 8;
+  required double candidate_distance_m = 9;
+  required double candidate_yaw_rad = 10;
+  required uint32 minimum_scans = 11;
+  required double minimum_duration_sec = 12;
+  required double maximum_duration_sec = 13;
+  required double minimum_translation_m = 14;
+  required double minimum_rotation_rad = 15;
+  required double voxel_size_m = 16;
+  required uint32 maximum_scan_points = 17;
+  required uint32 maximum_submap_points = 18;
+  required double high_overlap = 19;
+  required double low_overlap = 20;
+  required double minimum_overlap_gap = 21;
+  required double maximum_coarse_range_m = 22;
+  required uint32 minimum_coarse_points = 23;
+  optional uint32 verification_workers = 24 [default = 1];
+}
+
+message IndoorHostConfig {
+  required string odometry_topic = 1;
+  required string registered_cloud_topic = 2;
+  required string output_topic = 3;
+  required string map_pcd = 4;
+  required string map_sha256 = 5;
+  required string map_id = 6;
+  required string map_version = 7;
+  required string map_frame = 8;
+  required string odometry_frame = 9;
+  required string base_frame = 10;
+  required string odometry_session = 11;
+  required uint64 odometry_generation = 12;
+  optional int64 seed_timestamp_ns = 13;
+  optional double seed_x = 14;
+  optional double seed_y = 15;
+  optional double seed_z = 16;
+  optional double seed_qx = 17;
+  optional double seed_qy = 18;
+  optional double seed_qz = 19;
+  optional double seed_qw = 20;
+  required double scan_voxel_size_m = 21;
+  required uint32 normal_neighbors = 22;
+  required uint32 minimum_correspondences = 23;
+  required double minimum_overlap = 24;
+  required double maximum_rmse_m = 25;
+  required double maximum_correction_translation_m = 26;
+  required double maximum_correction_rotation_rad = 27;
+  required double local_window_radius_m = 28;
+  required double window_cell_size_m = 29;
+  required uint32 maximum_cached_windows = 30;
+  required uint32 maximum_scan_points = 31;
+  required uint32 maximum_pending_pairs = 32;
+  required string odometry_clock_domain = 33;
+  required bool recorded_input = 34;
+  required uint32 maximum_measurement_age_ms = 35;
+  optional string initial_pose_topic = 36;
+  optional double smoothing_time_constant_sec = 37 [default = 0];
+  optional IndoorRegionalSearch regional_search = 38;
+  // Reserved for a future quadruped stride source; nonempty is not supported.
+  optional string stride_topic = 39;
+  optional uint32 relocalization_failure_limit = 40 [default = 5];
+  // When set, linearly reduces accepted correction weight between this RMSE
+  // and maximum_rmse_m. It is not a calibrated probability or covariance.
+  optional double quality_full_weight_rmse_m = 41;
+  optional IndoorTileMap tile_map = 42;
+  optional string diagnostic_pose_topic = 43;
+  optional string diagnostic_tf_topic = 44;
+  optional IndoorGroundConstraint ground_constraint = 45;
+  optional uint32 relocalization_retry_interval_frames = 46 [default = 50];
+  optional bool enable_icp_profiling = 47 [default = false];
+  // Full correction above this normalized Hessian eigenvalue ratio; lower
+  // ratios taper to zero at the matcher's existing degeneracy threshold.
+  optional double quality_full_weight_condition_ratio = 48;
+  // Diagnostic-only alternative optimizer; the existing ICP quality gates
+  // remain authoritative. Disabled by default.
+  optional bool enable_small_gicp = 49 [default = false];
+  optional uint32 small_gicp_threads = 50 [default = 4];
+  // Optional diagnostic-only ODOM-rate output; requires a bounded match age.
+  optional string diagnostic_continuous_topic = 51;
+  optional uint32 maximum_prediction_age_ms = 52;
+  // Selects bounded grid search and ODOM-anchored multi-scan validation.
+  optional IndoorSubmapSearch submap_search = 53;
+}

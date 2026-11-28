@@ -1,0 +1,75 @@
+odometry_topic: "/apollo/localization/fast_lio2/pose"
+registered_cloud_topic: "/apollo/localization/fast_lio2/cloud_registered"
+output_topic: "/apollo/localization/indoor_localization/diagnostic"
+diagnostic_continuous_topic: "/apollo/localization/indoor_localization/diagnostic/continuous"
+maximum_prediction_age_ms: 500
+map_pcd: "/apollo/pkgs/localization/modules/indoor_localization/data/fixed-extrinsic/map_registered_10cm.pcd"
+map_sha256: "4331c6e82fe058ee7b83dfbff69efc6a15d6e02b81c003a9f207a65d2792ca14"
+map_id: "fast-lio2-prior-map"
+map_version: "20261125-fixed-extrinsic"
+map_frame: "indoor_map"
+odometry_frame: "map"
+base_frame: "imu"
+odometry_session: "fast-lio2-replay"
+odometry_generation: 1
+scan_voxel_size_m: 0.1
+normal_neighbors: 15
+minimum_correspondences: 100
+minimum_overlap: 0.3
+maximum_rmse_m: 0.2
+maximum_correction_translation_m: 15.0
+maximum_correction_rotation_rad: 1.0471975511965976
+local_window_radius_m: 40.0
+window_cell_size_m: 5.0
+maximum_cached_windows: 9
+maximum_scan_points: 50000
+maximum_pending_pairs: 4
+odometry_clock_domain: "unix"
+recorded_input: true
+maximum_measurement_age_ms: 1000
+smoothing_time_constant_sec: 0.5
+enable_small_gicp: true
+small_gicp_threads: 4
+regional_search {
+  field_minimum { x: -40 y: -35 z: -3 }
+  field_maximum { x: 22 y: 15 z: 5 }
+  observed_minimum { x: -40 y: -35 z: -3 }
+  observed_maximum { x: 22 y: 15 z: 5 }
+  search_minimum { x: -35.61601 y: -29.53914 z: -0.5 }
+  search_maximum { x: 17.495745 y: 10.353929 z: 0.5 }
+  yaw_minimum_rad: -3.141592653589793
+  yaw_maximum_rad: 3.141592653589793
+  tilt_qx: 0
+  tilt_qy: 0
+  tilt_qz: 0
+  tilt_qw: 1
+  field_resolution_m: 0.5
+  distance_sigma_m: 1.0
+  inlier_distance_m: 1.5
+}
+submap_search {
+  translation_step_m { x: 2 y: 2 z: 1 }
+  yaw_step_rad: 0.39269908169872414
+  maximum_grid_poses: 30000
+  grid_poses_per_scan: 2000
+  coarse_points: 500
+  minimum_coarse_points: 100
+  verification_workers: 2
+  maximum_coarse_range_m: 4.0
+  coarse_minimum_overlap: 0.75
+  minimum_observed_fraction: 0.8
+  maximum_candidates: 256
+  candidate_distance_m: 3
+  candidate_yaw_rad: 0.5
+  minimum_scans: 5
+  minimum_duration_sec: 1.0
+  maximum_duration_sec: 10.0
+  minimum_translation_m: 0.2
+  minimum_rotation_rad: 0
+  voxel_size_m: 0.2
+  maximum_scan_points: 400
+  maximum_submap_points: 45000
+  high_overlap: 0.5
+  low_overlap: 0.3
+  minimum_overlap_gap: 0.05
+}

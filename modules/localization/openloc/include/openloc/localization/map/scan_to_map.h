@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,10 +18,10 @@
 
 #include "Eigen/Core"
 #include "Eigen/Geometry"
+#include "openloc/localization/local/native_types.h"
 #include "pcl/kdtree/kdtree_flann.h"
 #include "pcl/point_cloud.h"
 #include "pcl/point_types.h"
-#include "openloc/localization/local/native_types.h"
 
 namespace openloc {
 namespace localization {
@@ -239,12 +240,31 @@ struct ScanToMapResult {
   std::optional<ScanToMapStructuredError> structured_error;
 };
 
+struct DiagnosticRegistrationResult {
+  bool converged = false;
+  uint32_t iterations = 0;
+  Eigen::Isometry3d map_from_cloud = Eigen::Isometry3d::Identity();
+  std::string detail;
+};
+
+class DiagnosticRegistrationBackend {
+ public:
+  virtual ~DiagnosticRegistrationBackend() = default;
+  virtual bool Prepare(PointCloud::ConstPtr target, std::string* error) = 0;
+  virtual DiagnosticRegistrationResult Align(
+      PointCloud::ConstPtr source, const Eigen::Isometry3d& initial) = 0;
+};
+
+using DiagnosticBackendPtr = std::unique_ptr<DiagnosticRegistrationBackend>;
+using DiagnosticRegistrationFactory = std::function<DiagnosticBackendPtr()>;
+
 // Standalone scan-to-map component. It emits observations only; it does not
 // publish poses, own an estimator, or alter the caller's odometry. Calls must
 // be serialized; each instance owns mutable registration and cache state.
 class ScanToMapLocalizer {
  public:
-  explicit ScanToMapLocalizer(const ScanToMapConfig& config);
+  explicit ScanToMapLocalizer(const ScanToMapConfig& config,
+                              DiagnosticRegistrationFactory factory = {});
   ~ScanToMapLocalizer();
 
   ScanToMapLocalizer(const ScanToMapLocalizer&) = delete;
@@ -267,6 +287,7 @@ class ScanToMapLocalizer {
   Window* GetWindow(const Eigen::Vector3d& map_position, std::string* error);
 
   ScanToMapConfig config_;
+  DiagnosticRegistrationFactory factory_;
   MapMetadata metadata_;
   PointCloud::ConstPtr map_cloud_;
   pcl::KdTreeFLANN<pcl::PointXYZ> map_tree_;

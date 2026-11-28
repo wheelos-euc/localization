@@ -7,6 +7,12 @@ estimator plus Cyber host support under `modules/localization/openloc` and
 `modules/localization/openloc_host`. OpenLoc remains a middleware-independent
 C++ library internally, not a separate Bzlmod package.
 
+`modules/indoor_localization` provides indoor prior-map matching as a
+diagnostic-only Cyber package. It consumes FAST-LIO2 ODOM poses and registered
+clouds, and does not publish standard localization/TF or modify ODOM. Its
+same-run replay evidence is not independent accuracy or production
+qualification; see its [README](modules/indoor_localization/README.md).
+
 From the Apollo workspace, in the managed development container:
 
 ```bash

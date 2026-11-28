@@ -26,3 +26,22 @@ bazel_dep(name = "wheelos_msgs", version = "0.1.6")
 bazel_dep(name = "wheelos_transform", version = "0.1.0")
 bazel_dep(name = "yaml-cpp", version = "0.8.0", repo_name = "com_github_jbeder_yaml_cpp")
 bazel_dep(name = "zlib", version = "1.3.1.bcr.6")
+
+git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
+
+git_repository(
+    name = "small_gicp",
+    build_file_content = """
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "small_gicp",
+    hdrs = glob(["include/small_gicp/**/*.hpp"]),
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+    deps = ["@eigen"],
+)
+""",
+    commit = "fa0cfc983417c044b6036f71dfa448038bb9c820",
+    remote = "https://github.com/koide3/small_gicp.git",
+)

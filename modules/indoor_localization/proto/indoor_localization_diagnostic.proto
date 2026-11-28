@@ -1,0 +1,45 @@
+syntax = "proto2";
+
+package wheelos.indoor_localization;
+
+message IndoorTransform {
+  required double x = 1;
+  required double y = 2;
+  required double z = 3;
+  required double qx = 4;
+  required double qy = 5;
+  required double qz = 6;
+  required double qw = 7;
+}
+
+message IndoorLocalizationDiagnostic {
+  required uint64 sequence = 1;
+  required int64 measurement_time_ns = 2;
+  required string map_id = 3;
+  required string map_version = 4;
+  required string status = 5;
+  required string detail = 6;
+  required bool diagnostic_only = 7;
+  required bool covariance_calibrated = 8;
+  optional IndoorTransform map_from_odom = 9;
+  optional IndoorTransform map_from_base = 10;
+  optional string score_type = 11;
+  optional double score = 12;
+  optional double source_overlap = 13;
+  optional double target_overlap = 14;
+  optional double processing_time_ms = 15;
+  optional bool geometry_full_rank = 16;
+  required bool recorded_input = 17;
+  optional double hessian_min_eigenvalue = 18;
+  optional double hessian_condition_number = 19;
+  optional IndoorTransform raw_map_from_base = 20;
+  optional double correction_weight = 21;
+  optional double map_window_build_ms = 22;
+  optional double target_voxelization_ms = 23;
+  optional double target_kdtree_build_ms = 24;
+  optional double target_normal_estimation_ms = 25;
+  optional double target_normal_neighbor_search_ms = 26;
+  optional double icp_nearest_search_ms = 27;
+  optional double icp_linearization_ms = 28;
+  optional double icp_solver_ms = 29;
+}

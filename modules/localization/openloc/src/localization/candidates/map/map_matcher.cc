@@ -274,8 +274,6 @@ Result MapMatcher::MatchPointToPlaneIcp(const Cloud::ConstPtr& base_cloud,
   double nearest_search_ms = 0.0;
   double linearization_ms = 0.0;
   double solver_ms = 0.0;
-  std::vector<int> indices(1);
-  std::vector<float> distances(1);
   std::vector<Eigen::Vector3d> moved_points(base_cloud->size());
   std::vector<float> queries(base_cloud->size() * 3);
   std::vector<size_t> nearest_indices;
@@ -423,6 +421,17 @@ Result MapMatcher::MatchPointToPlaneIcp(const Cloud::ConstPtr& base_cloud,
   if (!converged) {
     return {Reason::MATCH_FAILED, "point-to-plane ICP iteration limit"};
   }
+  return ValidatePointToPlane(base_cloud, initial, estimate, result);
+}
+
+Result MapMatcher::ValidatePointToPlane(const Cloud::ConstPtr& base_cloud,
+                                        const Eigen::Isometry3d& initial,
+                                        const Eigen::Isometry3d& estimate,
+                                        MatchResult* result) const {
+  const double distance_squared =
+      config_.correspondence_distance * config_.correspondence_distance;
+  std::vector<int> indices(1);
+  std::vector<float> distances(1);
   if (!estimate.matrix().allFinite() ||
       !(estimate.linear().transpose() * estimate.linear())
            .isApprox(Eigen::Matrix3d::Identity(), 1e-4) ||
@@ -535,6 +544,44 @@ Result MapMatcher::MatchPointToPlaneIcp(const Cloud::ConstPtr& base_cloud,
   result->hessian_min_eigenvalue = hessian_min_eigenvalue;
   result->hessian_condition_number = hessian_condition_number;
   return evidence;
+}
+
+Result MapMatcher::VerifyEstimate(const Cloud::ConstPtr& base_cloud,
+                                  const Eigen::Isometry3d& initial,
+                                  const Eigen::Isometry3d& estimate,
+                                  uint32_t iterations,
+                                  MatchResult* result) const {
+  if (!ready_ || config_.algorithm != RegistrationAlgorithm::kPointToPlaneIcp)
+    return {Reason::MAP_NOT_READY, "point-to-plane validator is not ready"};
+  if (!result || !base_cloud || base_cloud->size() < config_.minimum_points ||
+      !initial.matrix().allFinite() || iterations == 0)
+    return {Reason::INVALID_INPUT, "invalid external match input"};
+  *result = MatchResult();
+  result->source_points = static_cast<uint32_t>(base_cloud->size());
+  if (config_.enable_icp_profiling) {
+    result->target_voxelization_ms = target_voxelization_ms_;
+    result->target_kdtree_build_ms = target_kdtree_build_ms_;
+    result->target_normal_estimation_ms = target_normal_estimation_ms_;
+    result->target_normal_neighbor_search_ms =
+        target_normal_neighbor_search_ms_;
+    result->target_normal_fit_ms = target_normal_fit_ms_;
+  }
+  for (const auto& point : *base_cloud) {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) ||
+        !std::isfinite(point.z))
+      return {Reason::INVALID_INPUT, "nonfinite scan point"};
+  }
+  Cloud::Ptr filtered(new Cloud);
+  const Result downsampled =
+      DownsampleAndLimit(base_cloud, filtered.get(), config_.source_voxel_size);
+  if (!downsampled.ok()) return downsampled;
+  if (filtered->size() < config_.minimum_points)
+    return {Reason::MATCH_FAILED, "filtered scan is too sparse"};
+  result->registration_source_points = static_cast<uint32_t>(filtered->size());
+  result->registration_target_points = static_cast<uint32_t>(map_->size());
+  result->iterations = iterations;
+  result->converged = true;
+  return ValidatePointToPlane(filtered, initial, estimate, result);
 }
 
 Result MapMatcher::Evidence(const Cloud& cloud, MatchResult* result) const {

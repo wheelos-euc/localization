@@ -1,0 +1,4 @@
+/bazel-*
+/data/
+/artifacts/
+/MODULE.bazel.lock

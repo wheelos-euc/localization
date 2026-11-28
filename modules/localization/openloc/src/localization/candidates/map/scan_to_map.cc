@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <limits>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -122,13 +124,15 @@ const char* MatchReason(unified::Reason reason) {
 struct ScanToMapLocalizer::Window {
   explicit Window(const unified::MatchConfig& config) : matcher(config) {}
   unified::MapMatcher matcher;
+  std::unique_ptr<DiagnosticRegistrationBackend> backend;
   uint64_t last_used = 0;
   uint32_t point_count = 0;
   double build_time_ms = 0.0;
 };
 
-ScanToMapLocalizer::ScanToMapLocalizer(const ScanToMapConfig& config)
-    : config_(config) {}
+ScanToMapLocalizer::ScanToMapLocalizer(const ScanToMapConfig& config,
+                                       DiagnosticRegistrationFactory factory)
+    : config_(config), factory_(std::move(factory)) {}
 
 ScanToMapLocalizer::~ScanToMapLocalizer() = default;
 
@@ -143,8 +147,14 @@ bool ScanToMapLocalizer::ValidateConfig(std::string* error) const {
       config_.algorithm != ScanMatchingAlgorithm::kPointToPlaneIcp) {
     return invalid("unknown scan matching algorithm");
   }
+  if (factory_ &&
+      (config_.algorithm != ScanMatchingAlgorithm::kPointToPlaneIcp ||
+       config_.retain_joint_error_support))
+    return invalid(
+        "external diagnostic registration requires plain ICP validation");
   if (config_.maximum_error_points == 0 ||
-      (config_.condition_on_fixed_target && !config_.retain_joint_error_support) ||
+      (config_.condition_on_fixed_target &&
+       !config_.retain_joint_error_support) ||
       (config_.retain_joint_error_support &&
        config_.algorithm != ScanMatchingAlgorithm::kPointToPlaneIcp))
     return invalid("joint registration support requires bounded point-to-plane ICP");
@@ -227,6 +237,8 @@ bool ScanToMapLocalizer::Configure(const MapMetadata& metadata,
       metadata.content_id.empty() || metadata.map_frame.empty() ||
       metadata.source_cloud_frame.empty() ||
       metadata.reference_state == MapReferenceState::kUnspecified ||
+      (factory_ &&
+       metadata.reference_state != MapReferenceState::kDiagnosticOnly) ||
       !metadata.integrity_verified || metadata.map_frame != config_.map_frame ||
       !cloud || cloud->empty() ||
       cloud->size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
@@ -365,13 +377,27 @@ ScanToMapLocalizer::Window* ScanToMapLocalizer::GetWindow(
     return nullptr;
   }
   auto window = std::make_unique<Window>(ToMatchConfig(config_));
-  const auto status = window->matcher.SetMap(
-      local_map, config_.retain_joint_error_support);
+  const auto status =
+      window->matcher.SetMap(local_map, config_.retain_joint_error_support);
   if (!status.ok()) {
     if (error != nullptr) {
       *error = status.message;
     }
     return nullptr;
+  }
+  if (factory_) {
+    try {
+      window->backend = factory_();
+      if (!window->backend ||
+          !window->backend->Prepare(window->matcher.registration_target(),
+                                    error)) {
+        if (error && error->empty()) *error = "registration backend not ready";
+        return nullptr;
+      }
+    } catch (const std::exception& exception) {
+      if (error) *error = exception.what();
+      return nullptr;
+    }
   }
   window->point_count = static_cast<uint32_t>(local_map->size());
   if (profile) {
@@ -426,6 +452,10 @@ ScanToMapResult ScanToMapLocalizer::Match(const ScanToMapRequest& request) {
   output.independent_reference = metadata_.independent_reference;
   output.covariance_calibrated = false;
   output.calibration_state = CalibrationState::kUncalibrated;
+  if (factory_ && source_aware) {
+    output.reason = "external_registration_does_not_support_joint_error";
+    return finish(std::move(output));
+  }
   if (request.structured_scan) output.diagnostic_only = true;
   if (!ready_) {
     output.status = MatchStatus::kNotReady;
@@ -569,10 +599,30 @@ ScanToMapResult ScanToMapLocalizer::Match(const ScanToMapRequest& request) {
   output.map_window_build_ms = window->build_time_ms;
   unified::MatchResult match;
   unified::RegistrationErrorMap errors;
-  const unified::Result status =
-      window->matcher.Match(filtered, map_from_cloud_initial, &match,
-                             source_aware ? &errors : nullptr,
-                             source_aware && config_.condition_on_fixed_target);
+  unified::Result status;
+  if (window->backend) {
+    try {
+      const auto candidate =
+          window->backend->Align(filtered, map_from_cloud_initial);
+      if (!candidate.converged) {
+        output.reason = "backend_match_failed";
+        output.detail = candidate.detail;
+        return finish(std::move(output));
+      }
+      status = window->matcher.VerifyEstimate(filtered, map_from_cloud_initial,
+                                              candidate.map_from_cloud,
+                                              candidate.iterations, &match);
+    } catch (const std::exception& exception) {
+      output.reason = "backend_match_failed";
+      output.detail = exception.what();
+      return finish(std::move(output));
+    }
+  } else {
+    status = window->matcher.Match(
+        filtered, map_from_cloud_initial, &match,
+        source_aware ? &errors : nullptr,
+        source_aware && config_.condition_on_fixed_target);
+  }
   output.converged = match.converged;
   output.ambiguous = match.ambiguous;
   output.score = match.score;

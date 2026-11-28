@@ -114,11 +114,17 @@ class MapMatcher {
   MapMatcher(const MapMatcher&) = delete;
   MapMatcher& operator=(const MapMatcher&) = delete;
   Result Load(const std::string& pcd_path);
-  Result SetMap(const Cloud::ConstPtr& cloud, bool retain_error_support = false);
+  Result SetMap(const Cloud::ConstPtr& cloud,
+                bool retain_error_support = false);
   Result Match(const Cloud::ConstPtr& base_cloud,
                const Eigen::Isometry3d& initial, MatchResult* result,
                RegistrationErrorMap* errors = nullptr,
                bool deterministic_error_target = false) const;
+  Result VerifyEstimate(const Cloud::ConstPtr& base_cloud,
+                        const Eigen::Isometry3d& initial,
+                        const Eigen::Isometry3d& estimate, uint32_t iterations,
+                        MatchResult* result) const;
+  Cloud::ConstPtr registration_target() const { return map_; }
   Result Recover(const Cloud::ConstPtr& base_cloud,
                  const std::vector<Eigen::Isometry3d>& seeds,
                  MatchResult* result) const;
@@ -131,6 +137,10 @@ class MapMatcher {
                               const Eigen::Isometry3d& initial,
                               MatchResult* result,
                               std::vector<IcpErrorStep>* steps = nullptr) const;
+  Result ValidatePointToPlane(const Cloud::ConstPtr& base_cloud,
+                              const Eigen::Isometry3d& initial,
+                              const Eigen::Isometry3d& estimate,
+                              MatchResult* result) const;
   Result DownsampleAndLimit(const Cloud::ConstPtr& input, Cloud* output,
                             double voxel_size) const;
   MatchConfig config_;

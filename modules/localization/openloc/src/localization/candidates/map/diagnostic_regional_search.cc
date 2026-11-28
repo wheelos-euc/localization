@@ -105,13 +105,15 @@ class DiagnosticRegionalSearch::Impl {
           "regional search needs ready matcher/deskewed clock");
     DiagnosticRegionResult output;
     output.attempt = attempts;
+    output.cycle = cycle;
     if (!initialized) {
       if (attempts >= 10) {
         output.status = "attempt_budget_exhausted";
         output.reason = u::Reason::HISTORY_UNAVAILABLE;
         return output;
       }
-      const auto result = search->Initialize(domain, state, 17 + attempts);
+      const auto result =
+          search->Initialize(domain, state, 17 + attempts + 10 * cycle);
       output.attempt = ++attempts;
       if (!result.ok()) throw std::invalid_argument(result.message);
       initialized = true;
@@ -202,6 +204,7 @@ class DiagnosticRegionalSearch::Impl {
   u::ParticleHypothesisTracker tracker;
   bool initialized = false;
   uint32_t attempts = 0;
+  uint64_t cycle = 0;
 };
 
 DiagnosticRegionalSearch::DiagnosticRegionalSearch(
@@ -215,10 +218,19 @@ DiagnosticRegionResult DiagnosticRegionalSearch::Observe(
   return impl_->Observe(state, sequence, request, matcher);
 }
 void DiagnosticRegionalSearch::Restart() {
+  Retry();
+  impl_->attempts = 0;
+  impl_->cycle = 0;
+}
+void DiagnosticRegionalSearch::NextCycle() {
+  Retry();
+  impl_->attempts = 0;
+  ++impl_->cycle;
+}
+void DiagnosticRegionalSearch::Retry() {
   impl_->search->Reset();
   impl_->tracker.Reset();
   impl_->initialized = false;
-  impl_->attempts = 0;
 }
 
 }  // namespace openloc::localization::map

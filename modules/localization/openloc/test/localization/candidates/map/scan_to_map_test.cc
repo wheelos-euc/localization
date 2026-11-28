@@ -8,6 +8,8 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <utility>
 
 #include "gtest/gtest.h"
 
@@ -480,6 +482,83 @@ TEST(ScanToMapTest, SelectsPointToPlaneIcpBackendAndReportsMetricType) {
   EXPECT_GT(result.icp_nearest_search_ms, 0.0);
   EXPECT_GT(result.icp_linearization_ms, 0.0);
   EXPECT_GT(result.icp_solver_ms, 0.0);
+}
+
+struct BackendFixture {
+  DiagnosticRegistrationResult candidate;
+  int preparations = 0;
+};
+
+class FixtureBackend final : public DiagnosticRegistrationBackend {
+ public:
+  explicit FixtureBackend(std::shared_ptr<BackendFixture> state)
+      : state_(std::move(state)) {}
+  bool Prepare(PointCloud::ConstPtr target, std::string*) override {
+    ++state_->preparations;
+    return target && !target->empty();
+  }
+  DiagnosticRegistrationResult Align(PointCloud::ConstPtr,
+                                     const Eigen::Isometry3d&) override {
+    return state_->candidate;
+  }
+
+ private:
+  std::shared_ptr<BackendFixture> state_;
+};
+
+TEST(ScanToMapTest, ExternalCandidateStillPassesDiagnosticQualityGates) {
+  auto config = TestConfig();
+  config.algorithm = ScanMatchingAlgorithm::kPointToPlaneIcp;
+  config.icp_minimum_target_overlap = 0.25;
+  const auto cloud = AsymmetricMap();
+  const Eigen::Isometry3d truth =
+      Eigen::Translation3d(.35, -.22, .18) *
+      Eigen::AngleAxisd(.09, Eigen::Vector3d::UnitZ());
+  auto state = std::make_shared<BackendFixture>();
+  state->candidate.converged = true;
+  state->candidate.iterations = 2;
+  state->candidate.map_from_cloud = truth;
+  ScanToMapLocalizer localizer(
+      config, [state] { return std::make_unique<FixtureBackend>(state); });
+  std::string error;
+  auto qualified = TestMetadata();
+  qualified.reference_state = MapReferenceState::kQualified;
+  EXPECT_FALSE(localizer.Configure(qualified, cloud, &error));
+  ASSERT_TRUE(localizer.Configure(TestMetadata(), cloud, &error)) << error;
+  ScanToMapRequest request;
+  request.timestamp_ns = 1000000000;
+  request.clock_domain = "sensor_unix";
+  request.cloud_frame = "lidar";
+  request.deskewed = true;
+  request.cloud = ScanInCloudFrame(*cloud, truth);
+  request.map_from_base_initial = truth;
+  auto result = localizer.Match(request);
+  ASSERT_TRUE(result.valid) << result.reason << ": " << result.detail;
+  EXPECT_TRUE(result.diagnostic_only);
+  EXPECT_TRUE(result.map_from_base.matrix().isApprox(truth.matrix(), 1e-8));
+  EXPECT_EQ(state->preparations, 1);
+  state->candidate.converged = false;
+  EXPECT_EQ(localizer.Match(request).reason, "backend_match_failed");
+  state->candidate.converged = true;
+  state->candidate.map_from_cloud.translation().x() =
+      std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(localizer.Match(request).valid);
+  state->candidate.map_from_cloud = truth;
+  state->candidate.map_from_cloud.translation().x() += 10;
+  EXPECT_FALSE(localizer.Match(request).valid);
+  EXPECT_EQ(state->preparations, 1);
+
+  PointCloud::Ptr plane(new PointCloud);
+  for (int x = -20; x <= 20; ++x)
+    for (int y = -20; y <= 20; ++y)
+      plane->emplace_back(0.1f * x, 0.1f * y, 0.0f);
+  ASSERT_TRUE(localizer.Configure(TestMetadata(), plane, &error)) << error;
+  state->candidate.map_from_cloud = Eigen::Isometry3d::Identity();
+  request.cloud = plane;
+  request.map_from_base_initial = Eigen::Isometry3d::Identity();
+  result = localizer.Match(request);
+  EXPECT_FALSE(result.valid);
+  EXPECT_NE(result.detail.find("unobservable"), std::string::npos);
 }
 
 TEST(ScanToMapTest, ReentryRequiresSupportedSeedAndDoesNotPoisonLaterMatches) {

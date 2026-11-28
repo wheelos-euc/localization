@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -37,6 +38,7 @@ struct DiagnosticRegionResult {
   bool truncated = false;
   size_t stable_tracks = 0;
   uint32_t attempt = 0;
+  uint64_t cycle = 0;
   std::vector<ScanToMapResult> candidates;
   std::optional<Eigen::Isometry3d> map_from_base;
 };
@@ -56,6 +58,10 @@ class DiagnosticRegionalSearch {
                                  uint64_t scan_sequence,
                                  const ScanToMapRequest& request,
                                  ScanToMapLocalizer* matcher);
+  // Retry preserves the attempt count; NextCycle diversifies an exhausted
+  // cycle.
+  void Retry();
+  void NextCycle();
   void Restart();
 
  private:

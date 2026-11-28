@@ -325,6 +325,7 @@ cc_library(
     srcs = ["src/localization/candidates/map/likelihood_field.cc"],
     hdrs = ["src/localization/candidates/map/likelihood_field.h"],
     includes = ["src/localization"],
+    visibility = ["//modules/indoor_localization:__pkg__"],
     deps = [
         ":localization_types",
         "@eigen",
