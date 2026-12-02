@@ -1,34 +1,340 @@
 syntax = "proto2";
 
-package apollo.localization.openloc;
+package apollo.localization.local_odom;
 
-import "native_global_diagnostic.proto";
-import "native_lio_host_config.proto";
+import "modules/localization/proto/local_odometry.proto";
+
+message FastLio2FrontendConfig {
+  optional int32 point_filter_num = 1 [default = 2];
+  optional double blind_m = 2 [default = 0.5];
+  optional double filter_size_surf_m = 3 [default = 0.5];
+  optional double filter_size_map_m = 4 [default = 0.5];
+  optional double det_range_m = 5 [default = 150.0];
+  optional double cube_side_length_m = 6 [default = 200.0];
+  optional int32 max_iteration = 7 [default = 4];
+  optional bool extrinsic_est_en = 8 [default = false];
+  optional double gyr_cov = 9 [default = 0.1];
+  optional double acc_cov = 10 [default = 0.1];
+  optional double b_gyr_cov = 11 [default = 0.0001];
+  optional double b_acc_cov = 12 [default = 0.0001];
+  optional double lidar_point_cov = 13 [default = 0.001];
+  optional int32 imu_init_samples = 14 [default = 20];
+  optional int32 max_pending_clouds = 15 [default = 2];
+  optional int32 max_pending_imus = 16 [default = 4096];
+}
+
+message WheelAndDegeneracyConfig {
+  optional bool enable_wheel_fusion = 1 [default = true];
+  optional bool enable_zupt = 2 [default = true];
+  optional bool enable_nhc_on_degeneracy = 3 [default = true];
+  optional double wheel_speed_variance = 4 [default = 0.01];
+  optional double nhc_lateral_variance = 5 [default = 0.01];
+  optional double nhc_vertical_variance = 6 [default = 0.01];
+  optional double wheel_slip_diff_threshold_mps = 7 [default = 0.4];
+  optional double wheel_innovation_gate = 8 [default = 16.0];
+  optional double zupt_speed_threshold_mps = 9 [default = 0.02];
+  optional double zupt_gyro_threshold_radps = 10 [default = 0.02];
+  optional double zupt_accel_tolerance_mps2 = 11 [default = 0.35];
+  optional double zupt_dwell_s = 12 [default = 0.3];
+  optional int32 zupt_required_samples = 13 [default = 15];
+  optional double zupt_velocity_variance = 14 [default = 0.0001];
+  optional double zupt_gyro_bias_variance = 15 [default = 0.0001];
+  optional int32 lidar_degeneracy_min_features = 16 [default = 40];
+  optional double lidar_degeneracy_eigenvalue_threshold = 17 [default = 25.0];
+  optional double lidar_wheel_velocity_diff_threshold_mps = 18 [default = 0.5];
+  optional double can_delay_s = 19 [default = 0.0];
+  optional double degraded_wheel_speed_variance = 20 [default = 0.0009];
+  optional double wheel_max_accel_mps2 = 21 [default = 5.0];
+  optional bool enable_online_wheel_scale = 22 [default = false];
+  optional double initial_wheel_scale = 23 [default = 1.0];
+  optional bool enable_shadow_dr = 24 [default = true];
+  optional double shadow_residual_warn_m = 25 [default = 0.35];
+  optional double scan_process_timeout_ms = 26 [default = 100.0];
+  optional bool zupt_freeze_ikdtree = 27 [default = true];
+}
+
+message SlidingWindowConfig {
+  optional int64 history_duration_ns = 1 [default = 10000000000];
+  optional int32 history_capacity = 2 [default = 4096];
+  required uint64 maximum_interpolation_gap_ns = 3;
+  optional double calibration_yaw_warn_threshold_rad = 4 [default = 0.005236];
+  optional double calibration_yaw_check_min_speed_mps = 5 [default = 1.0];
+  optional double calibration_yaw_check_max_wz_radps = 6 [default = 0.05];
+}
+
+message RtkAlignmentConfig {
+  optional bool enabled = 1 [default = false];
+  optional string global_frame = 2 [default = "enu"];
+  optional int32 utm_zone = 3 [default = 50];
+  optional bool northern_hemisphere = 4 [default = true];
+  optional double origin_easting_m = 5 [default = 0.0];
+  optional double origin_northing_m = 6 [default = 0.0];
+  // GNSS primary antenna position in rear-axle FLU base_link.
+  optional double lever_x_m = 7 [default = 0.0];
+  optional double lever_y_m = 8 [default = 0.0];
+  optional double lever_z_m = 9 [default = 0.0];
+  optional bool require_rtk_fixed = 10 [default = false];
+  optional int32 gnss_min_satellites = 11 [default = 8];
+  optional double gnss_max_horizontal_std_m = 12 [default = 1.5];
+  optional bool use_dual_antenna_heading = 13 [default = true];
+  optional double heading_max_std_deg = 14 [default = 2.0];
+  optional double heading_max_age_s = 15 [default = 0.25];
+  // ENU yaw (rad) corresponding to true-north azimuth = 0 (default pi/2 when
+  // baseline points along vehicle +X forward).
+  optional double heading_true_north_yaw_rad = 16 [default = 1.5707963267948966];
+  optional double min_course_distance_m = 17 [default = 2.0];
+  optional double valid_radius_m = 18 [default = 150.0];
+  optional double expected_baseline_length_m = 19 [default = 0.0];
+  optional double baseline_length_tolerance_m = 20 [default = 0.15];
+  optional double svd_min_chord_m = 21 [default = 3.0];
+  optional double svd_sigma_multiplier = 22 [default = 20.0];
+  optional int32 svd_max_window_samples = 23 [default = 40];
+  optional double odom_consistency_window_s = 24 [default = 2.0];
+  // Optional diagnostic-only vector check; both values must be calibrated.
+  optional double diagnostic_vector_max_residual_m = 25;
+  optional double diagnostic_vector_min_window_s = 26;
+}
+
+message SdMapRoadSegmentConfig {
+  required uint64 id = 1;
+  required double x1 = 2;
+  required double y1 = 3;
+  required double x2 = 4;
+  required double y2 = 5;
+  optional bool bidirectional = 6 [default = true];
+  optional double road_half_width_m = 7 [default = 3.5];
+}
+
+message SdMapMatchConfig {
+  optional bool enabled = 1 [default = false];
+  optional string global_frame = 2 [default = "sdmap"];
+  optional int32 utm_zone = 3 [default = 50];
+  optional bool northern_hemisphere = 4 [default = true];
+  optional double origin_easting_m = 5 [default = 0.0];
+  optional double origin_northing_m = 6 [default = 0.0];
+  optional double lever_x_m = 7 [default = 0.0];
+  optional double lever_y_m = 8 [default = 0.0];
+  optional double lever_z_m = 9 [default = 0.0];
+  optional int32 gnss_min_satellites = 10 [default = 6];
+  optional double gnss_max_horizontal_std_m = 11 [default = 10.0];
+  optional double max_snap_distance_m = 12 [default = 25.0];
+  optional double heading_weight = 13 [default = 4.0];
+  optional double continuity_bonus_m = 14 [default = 3.0];
+  optional double min_course_distance_m = 15 [default = 2.0];
+  optional double valid_radius_m = 16 [default = 200.0];
+  repeated SdMapRoadSegmentConfig road_segments = 17;
+  optional double snap_lateral_std_m = 18 [default = 0.8];
+  optional double snap_yaw_std_rad = 19 [default = 0.12];
+  optional double trajectory_window_m = 20 [default = 40.0];
+  optional double search_radius_m = 21 [default = 80.0];
+  optional double road_half_width_m = 22 [default = 3.5];
+  optional double map_uncertainty_m = 23 [default = 1.5];
+  optional double ambiguity_margin_m = 24 [default = 1.5];
+  optional double max_corridor_offset_m = 25 [default = 15.0];
+  optional bool suppress_when_rtk_fixed = 26 [default = true];
+}
+
+message Scan2MapPoint3d {
+  required double x = 1;
+  required double y = 2;
+  required double z = 3;
+}
+
+message Scan2MapRegionalSearchConfig {
+  required Scan2MapPoint3d field_minimum = 1;
+  required Scan2MapPoint3d field_maximum = 2;
+  required Scan2MapPoint3d search_minimum = 3;
+  required Scan2MapPoint3d search_maximum = 4;
+  required Scan2MapPoint3d observed_minimum = 5;
+  required Scan2MapPoint3d observed_maximum = 6;
+  required double yaw_minimum_rad = 7;
+  required double yaw_maximum_rad = 8;
+  required double tilt_qx = 9;
+  required double tilt_qy = 10;
+  required double tilt_qz = 11;
+  required double tilt_qw = 12;
+  required double field_resolution_m = 13;
+  required double distance_sigma_m = 14;
+  required double inlier_distance_m = 15;
+}
+
+message Scan2MapSubmapSearchConfig {
+  required Scan2MapPoint3d translation_step_m = 1;
+  required double yaw_step_rad = 2;
+  required uint32 maximum_grid_poses = 3;
+  required uint32 grid_poses_per_scan = 4;
+  required uint32 coarse_points = 5;
+  required double coarse_minimum_overlap = 6;
+  required double minimum_observed_fraction = 7;
+  required uint32 maximum_candidates = 8;
+  required double candidate_distance_m = 9;
+  required double candidate_yaw_rad = 10;
+  required uint32 minimum_scans = 11;
+  required double minimum_duration_sec = 12;
+  required double maximum_duration_sec = 13;
+  required double minimum_translation_m = 14;
+  required double minimum_rotation_rad = 15;
+  required double voxel_size_m = 16;
+  required uint32 maximum_scan_points = 17;
+  required uint32 maximum_submap_points = 18;
+  required double high_overlap = 19;
+  required double low_overlap = 20;
+  required double minimum_overlap_gap = 21;
+  required double maximum_coarse_range_m = 22;
+  required uint32 minimum_coarse_points = 23;
+  optional uint32 verification_workers = 24 [default = 1];
+}
+
+message Scan2MapTileMapConfig {
+  required string manifest_path = 1;
+  required string manifest_sha256 = 2;
+  required uint32 maximum_snapshot_points = 3;
+}
+
+message Scan2MapGroundConstraintConfig {
+  required bool map_up_declared = 1;
+  required double base_height_m = 2;
+  required double roll_rad = 3;
+  required double pitch_rad = 4;
+  required double weight = 5;
+  required double maximum_height_error_m = 6;
+  required double maximum_tilt_error_rad = 7;
+  required double maximum_match_age_sec = 8;
+}
+
+message Scan2MapConfig {
+  optional bool enabled = 1 [default = false];
+  optional string map_pcd = 2;
+  optional string map_sha256 = 3;
+  optional string map_id = 4;
+  optional string map_version = 5;
+  optional string global_frame = 6 [default = "map"];
+  optional double scan_voxel_size_m = 7 [default = 0.1];
+  optional uint32 normal_neighbors = 8 [default = 15];
+  optional uint32 minimum_correspondences = 9 [default = 100];
+  optional double minimum_overlap = 10 [default = 0.3];
+  optional double maximum_rmse_m = 11 [default = 0.2];
+  optional double maximum_correction_translation_m = 12 [default = 15.0];
+  optional double maximum_correction_rotation_rad = 13
+      [default = 1.0471975511965976];
+  optional double local_window_radius_m = 14 [default = 40.0];
+  optional double window_cell_size_m = 15 [default = 20.0];
+  optional uint32 maximum_cached_windows = 16 [default = 8];
+  optional uint32 maximum_scan_points = 17 [default = 50000];
+  optional double smoothing_time_constant_sec = 18 [default = 0.5];
+  optional double quality_full_weight_rmse_m = 19;
+  optional double quality_full_weight_condition_ratio = 20;
+  optional bool enable_small_gicp = 21 [default = true];
+  optional uint32 small_gicp_threads = 22 [default = 4];
+  optional bool enable_icp_profiling = 23 [default = false];
+  optional uint32 relocalization_failure_limit = 24 [default = 5];
+  optional uint32 relocalization_retry_interval_frames = 25 [default = 50];
+  optional double valid_radius_m = 26 [default = 80.0];
+  optional int64 seed_timestamp_ns = 27;
+  optional double seed_x = 28;
+  optional double seed_y = 29;
+  optional double seed_z = 30;
+  optional double seed_qx = 31;
+  optional double seed_qy = 32;
+  optional double seed_qz = 33;
+  optional double seed_qw = 34;
+  optional string initial_pose_topic = 35;
+  optional Scan2MapRegionalSearchConfig regional_search = 36;
+  optional Scan2MapSubmapSearchConfig submap_search = 37;
+  optional Scan2MapTileMapConfig tile_map = 38;
+  optional Scan2MapGroundConstraintConfig ground_constraint = 39;
+}
+
+message KalmanFusionConfig {
+  optional bool enable_kalman_fusion = 1 [default = true];
+  optional double process_drift_xy_per_m = 2 [default = 0.015];
+  optional double process_drift_yaw_per_m = 3 [default = 0.002];
+  optional double process_drift_yaw_per_rad = 4 [default = 0.01];
+  optional double min_process_noise_xy_m = 5 [default = 0.002];
+  optional double chi2_gate_2dof = 6 [default = 9.21];
+  optional double chi2_gate_3dof = 7 [default = 11.34];
+  optional int32 reanchor_consistency_count = 8 [default = 3];
+  optional double reanchor_cluster_dist_m = 9 [default = 2.0];
+  optional double reanchor_cluster_yaw_rad = 10 [default = 0.35];
+  optional bool allow_cross_frame_fusion = 11 [default = false];
+  optional double random_walk_xy_m_per_sqrt_m = 12 [default = 0.01];
+  optional double random_walk_yaw_rad_per_sqrt_m = 13 [default = 0.001];
+  optional double reanchor_min_duration_s = 14 [default = 2.0];
+  optional double reanchor_min_distance_m = 15 [default = 5.0];
+  optional double reanchor_odom_consistency_m = 16 [default = 0.3];
+  optional double max_coasting_distance_m = 17 [default = 200.0];
+  optional bool skip_stationary_pos_only_when_tracking = 18 [default = true];
+}
+
+message GlobalAlignmentConfig {
+  optional bool enabled = 1 [default = false];
+  repeated GlobalAlignmentSourceType source_priority = 2;
+  optional double source_holdover_s = 3 [default = 1.0];
+  optional double jump_translation_threshold_m = 4 [default = 3.0];
+  optional double jump_yaw_threshold_rad = 5 [default = 0.25];
+  optional double max_odom_query_age_s = 6 [default = 1.5];
+  optional int32 max_pending_scans = 7 [default = 2];
+  optional RtkAlignmentConfig rtk = 8;
+  optional SdMapMatchConfig sdmap = 9;
+  optional Scan2MapConfig scan2map = 10;
+  optional KalmanFusionConfig kalman = 11;
+}
 
 message LocalizationConfig {
-  // Deployment acknowledgement, not an accuracy/uncertainty qualification.
+  enum ImuMessageType {
+    RAW_GNSS_IMU = 0;
+    CORRECTED_IMU = 1;
+    VANJEE_IMU = 2;
+  }
+
   optional bool deployment_configured = 1 [default = false];
-  required apollo.localization.openloc_diagnostic.NativeLioHostConfig local = 2;
-  required apollo.localization.openloc_diagnostic.NativeGlobalHostConfig global = 3;
-  // Resolved from the selected common registry, not deployment input.
-  required string imu_frame = 4;
-  reserved 5;
-  reserved "imu_from_vrp";
-  // Map PCD XY is UTM minus the structured GNSS origin; Z uses this datum.
-  required double utm_origin_height_m = 6;
-  required string vertical_datum = 7;
-  optional string localization_topic = 8 [default = "/apollo/localization/pose"];
-  optional string status_topic = 9 [default = "/apollo/localization/msf_status"];
-  optional string parent_frame = 10 [default = "map"];
-  optional string child_frame = 11 [default = "base_link"];
-  required string imu_sensor = 12;
-  required string lidar_sensor = 13;
-  required string gnss_sensor = 14;
-  optional string secondary_gnss_sensor = 15;
-  // Resolved static TFs; both source frames use FLU axes.
-  required apollo.localization.openloc_diagnostic.NativeGlobalPose imu_from_base = 16;
-  required apollo.localization.openloc_diagnostic.NativeGlobalPose imu_from_vrp_flu = 17;
-  // Rear-axle frame; select a calibrated static frame if base_link differs.
-  optional string vrp_frame = 18 [default = "base_link"];
-  optional float static_tf_timeout_s = 19 [default = 1.0];
+  required string imu_sensor = 2;
+  required string lidar_sensor = 3;
+  optional string odom_frame = 4 [default = "odom_2d"];
+  optional string base_frame = 5 [default = "base_link"];
+  optional float static_tf_timeout_s = 6 [default = 1.0];
+
+  required string imu_topic = 7;
+  optional ImuMessageType imu_message_type = 8 [default = RAW_GNSS_IMU];
+  optional bool corrected_imu_body_frame_verified = 9 [default = false];
+  required string lidar_topic = 10;
+  required string chassis_topic = 11;
+  optional string gnss_topic = 12 [default = "/apollo/sensor/gnss/best_pose"];
+  optional string gnss_heading_topic = 13
+      [default = "/apollo/sensor/gnss/heading"];
+
+  required string odometry_topic = 14;
+  optional string localization_topic = 15
+      [default = "/apollo/localization/pose"];
+  required string status_topic = 16;
+  optional string global_alignment_topic = 17
+      [default = "/apollo/localization/global_alignment"];
+  optional string scan2map_diagnostic_topic = 18
+      [default = "/apollo/localization/scan2map_diagnostic"];
+  required string query_odom2d_service = 19;
+  required string get_relative_pose_service = 20;
+
+  optional bool publish_tf = 21 [default = true];
+  optional bool publish_localization_estimate = 22 [default = true];
+  optional bool diagnostic_only = 23 [default = true];
+
+  optional string clock_id = 24 [default = "unix"];
+  optional double max_imu_age_s = 25 [default = 0.2];
+  optional double max_lidar_age_s = 26 [default = 0.5];
+  optional double max_chassis_age_s = 27 [default = 0.2];
+  optional double future_tolerance_s = 28 [default = 0.02];
+  optional double validity_horizon_s = 29 [default = 0.1];
+
+  optional FastLio2FrontendConfig frontend = 30;
+  optional WheelAndDegeneracyConfig wheel_degeneracy = 31;
+  required SlidingWindowConfig buffer = 32;
+  optional GlobalAlignmentConfig global_alignment = 33;
+  optional string odom_health_topic = 34
+      [default = "/apollo/localization/odom_health"];
+  optional string gnss_health_topic = 35
+      [default = "/apollo/localization/gnss_health"];
+  optional string global_alignment_health_topic = 36
+      [default = "/apollo/localization/global_alignment_health"];
+  optional string gnss_diagnostics_topic = 37
+      [default = "/apollo/sensor/gnss/diagnostics"];
 }

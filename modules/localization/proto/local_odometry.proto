@@ -1,0 +1,209 @@
+syntax = "proto2";
+
+package apollo.localization.local_odom;
+
+import "wheelos_msgs/basic_msgs/geometry.proto";
+
+// Flattened tangent-plane ODOM2D state derived from continuous 3D SE(3) deltas.
+// Position (x, y) and heading follow the vehicle's accumulated road-tangent
+// manifold, while pitch and roll preserve true gravity-referenced 3D angles for
+// longitudinal slope compensation.
+message Odom2dPose {
+  required double x = 1;
+  required double y = 2;
+  required double z = 3;
+  required double heading = 4;
+  required double pitch = 5;
+  required double roll = 6;
+  required double vx_flu = 7;
+  required double vy_flu = 8;
+  required double wz_base = 9;
+  required double ax_flu = 10;
+}
+
+enum LocalOdometryHealth {
+  ODOM_UNINITIALIZED = 0;
+  ODOM_HEALTHY = 1;
+  ODOM_LIDAR_DEGRADED_WHEEL_NHC = 2;
+  ODOM_ZUPT_LOCKED = 3;
+  ODOM_CALIBRATION_WARNING = 4;
+  ODOM_FAULTED = 5;
+}
+
+// Authoritative mapless rear-axle ODOM state published at IMU rate (100Hz+).
+// Fields carry explicit ODOM epoch, measurement/publish timestamps, and valid
+// deadline so world_model/local_map and planning/local_planning can consume
+// them without global-map contamination.
+message LocalOdometryState {
+  required int64 measurement_time_unix_ns = 1;
+  required uint64 source_sequence = 2;
+  required string producer_session = 3;
+  required uint64 generation = 4;
+  required string odom_frame = 5;
+  required string base_frame = 6;
+  required apollo.common.Point3D position_odom_base = 7;
+  required apollo.common.Quaternion orientation_odom_base = 8;
+  required apollo.common.Point3D velocity_odom_base = 9;
+  required apollo.common.Point3D angular_velocity_base = 10;
+  required bool diagnostic_only = 11 [default = true];
+  required int64 receive_time_unix_ns = 12;
+  required int64 publish_time_unix_ns = 13;
+  optional string clock_id = 14 [default = "unix"];
+  optional int64 valid_until_unix_ns = 15;
+  optional Odom2dPose odom_2d_pose = 16;
+  optional apollo.common.Point3D gravity_odom3d = 17;
+  optional double position_error_bound_m = 18 [default = 0.05];
+  optional LocalOdometryHealth health = 19 [default = ODOM_UNINITIALIZED];
+  optional bool zupt_locked = 20 [default = false];
+  optional bool lidar_degraded = 21 [default = false];
+  optional bool nhc_active = 22 [default = false];
+  optional bool wheel_fused = 23 [default = false];
+  optional bool stationary = 24 [default = false];
+  optional bool calibration_yaw_warning = 25 [default = false];
+  optional double calibration_yaw_bias_rad = 26 [default = 0.0];
+}
+
+message LocalOdometryStatus {
+  required bool accepted = 1;
+  optional string reason = 2;
+  optional int64 measurement_time_unix_ns = 3;
+  optional uint64 source_sequence = 4;
+  optional string producer_session = 5;
+  optional uint64 generation = 6;
+  optional int64 status_time_unix_ns = 7;
+  optional LocalOdometryHealth health = 8;
+  optional int32 effective_features = 9;
+  optional double longitudinal_eigenvalue = 10;
+  optional double wheel_residual_mps = 11;
+  optional double calibration_yaw_bias_rad = 12;
+}
+
+enum GlobalAlignmentSourceType {
+  GLOBAL_ALIGNMENT_NONE = 0;
+  GLOBAL_ALIGNMENT_RTK = 1;
+  GLOBAL_ALIGNMENT_SCAN2MAP = 2;
+  GLOBAL_ALIGNMENT_SDMAP_MATCH = 3;
+}
+
+message Pose2dTransform {
+  required double x = 1;
+  required double y = 2;
+  required double yaw = 3;
+}
+
+message Pose3dTransform {
+  required double x = 1;
+  required double y = 2;
+  required double z = 3;
+  required double qx = 4;
+  required double qy = 5;
+  required double qz = 6;
+  required double qw = 7;
+}
+
+// Unified read-only bypass global alignment between Global/Map/SDMap and
+// continuous odom_2d. Never injected back into FAST-LIO2 or
+// SlidingWindowOdomBuffer.
+// Convention: T_A_from_B maps coordinates from B into A:
+//   p_odom2d = odom2d_from_global * p_global
+//   p_global = global_from_odom2d * p_odom2d
+message GlobalAlignment {
+  required int64 measurement_time_unix_ns = 1;
+  optional int64 publish_time_unix_ns = 2;
+  required string odom_session = 3;
+  required uint64 odom_generation = 4;
+  required string global_frame = 5;
+  required string odom_frame = 6;
+  required GlobalAlignmentSourceType source_type = 7;
+  required Pose2dTransform odom2d_from_global = 8;
+  required Pose2dTransform global_from_odom2d = 9;
+  optional Pose3dTransform global_from_odom3d = 10;
+  optional Pose3dTransform global_from_base = 11;
+  optional double valid_radius_m = 12 [default = 100.0];
+  required double confidence = 13;
+  required bool valid = 14;
+  required bool jumped = 15;
+  optional bool diagnostic_only = 16 [default = true];
+  optional string reason = 17;
+  optional string source_detail = 18;
+  // Optional 3x3 row-major posterior covariance of global_from_odom2d (x,y,yaw).
+  repeated double global_from_odom2d_cov = 19;
+  optional bool outlier_rejected = 20 [default = false];
+}
+
+message Scan2MapDiagnostic {
+  required uint64 sequence = 1;
+  required int64 measurement_time_ns = 2;
+  required string map_id = 3;
+  required string map_version = 4;
+  required string status = 5;
+  required string detail = 6;
+  required bool diagnostic_only = 7;
+  required bool covariance_calibrated = 8;
+  optional Pose3dTransform map_from_odom = 9;
+  optional Pose3dTransform map_from_base = 10;
+  optional string score_type = 11;
+  optional double score = 12;
+  optional double source_overlap = 13;
+  optional double target_overlap = 14;
+  optional double processing_time_ms = 15;
+  optional bool geometry_full_rank = 16;
+  optional double hessian_min_eigenvalue = 17;
+  optional double hessian_condition_number = 18;
+  optional Pose3dTransform raw_map_from_base = 19;
+  optional double correction_weight = 20;
+  optional double map_window_build_ms = 21;
+  optional double target_voxelization_ms = 22;
+  optional double target_kdtree_build_ms = 23;
+  optional double target_normal_estimation_ms = 24;
+  optional double target_normal_neighbor_search_ms = 25;
+  optional double icp_nearest_search_ms = 26;
+  optional double icp_linearization_ms = 27;
+  optional double icp_solver_ms = 28;
+}
+
+enum RelativePoseQueryStatus {
+  RELATIVE_POSE_OK = 0;
+  RELATIVE_POSE_INVALID_REQUEST = 1;
+  RELATIVE_POSE_EPOCH_MISMATCH = 2;
+  RELATIVE_POSE_OUTSIDE_HISTORY = 3;
+  RELATIVE_POSE_FUTURE_TIME = 4;
+  RELATIVE_POSE_GAP_TOO_LARGE = 5;
+}
+
+message QueryOdom2dPoseRequest {
+  required int64 time_unix_ns = 1;
+  required string producer_session = 2;
+  required uint64 generation = 3;
+}
+
+message QueryOdom2dPoseResponse {
+  required RelativePoseQueryStatus status = 1;
+  optional string detail = 2;
+  optional Odom2dPose odom_2d_pose = 3;
+  optional apollo.common.Quaternion orientation_odom3d_base = 4;
+  optional double position_error_bound_m = 5;
+  optional LocalOdometryHealth health = 6;
+  optional bool stationary = 7;
+}
+
+message GetRelativePoseRequest {
+  required int64 time_from_unix_ns = 1;
+  required int64 time_to_unix_ns = 2;
+  required string producer_session = 3;
+  required uint64 generation = 4;
+}
+
+// On success, the 3D pose maps coordinates from base(time_from) into
+// base(time_to): T_base(time_to)_base(time_from). The 2D delta gives the
+// corresponding flattened odom_2d displacement from time_from to time_to
+// expressed in base(time_to).
+message GetRelativePoseResponse {
+  required RelativePoseQueryStatus status = 1;
+  optional string detail = 2;
+  optional apollo.common.Point3D translation = 3;
+  optional apollo.common.Quaternion rotation = 4;
+  optional double dx_2d = 5;
+  optional double dy_2d = 6;
+  optional double dheading_2d = 7;
+}

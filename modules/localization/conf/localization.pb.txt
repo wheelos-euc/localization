@@ -1,135 +1,161 @@
-# TEMPLATE ONLY. Fill every vehicle/site-specific value, then explicitly enable.
-# Numeric LIO values below are a synthetic starting profile, not calibration.
+# Mapless in-process FAST-LIO2 + Wheel ODOM2D service template.
+# Intentionally non-runnable until deployment_configured: true and vehicle/sensor
+# parameters are verified against static TF and hardware clock sync.
 deployment_configured: false
 imu_sensor: ""
 lidar_sensor: ""
-gnss_sensor: ""
-# Sensor IDs/frames come from WHEELOS_VEHICLE_PROFILE_KEY. Start static TF first.
-# Default TF follows common: map -> base_link (FLU).
-# If base_link is not at the rear axle, select its calibrated FLU frame here.
-vrp_frame: "base_link"
-vertical_datum: ""
-utm_origin_height_m: 0
+odom_frame: "odom_2d"
+base_frame: "base_link"
+static_tf_timeout_s: 1.0
 
-local {
-  imu_topic: "/apollo/sensor/gnss/imu"
-  lidar_topic: ""
-  # Use RAW timed points in the LiDAR frame, not already deskewed/transformed
-  # compensator output. Fill this with the driver's raw topic.
-  session: ""
-  bootstrap_voxel_m: 0.2
-  allow_imu_only_initialization: false
-  # Fresh, writable path per process run. Existing journals are never replaced.
-  journal: ""
-  require_live_source_sequences: true
-  lidar_commit_delay_ms: 20
-  startup_task_timeout_ms: 100
-  parameter { name: "gyro_noise" value: 0.01 }
-  parameter { name: "accel_noise" value: 0.1 }
-  parameter { name: "gyro_bias_noise" value: 0.0001 }
-  parameter { name: "accel_bias_noise" value: 0.001 }
-  parameter { name: "point_noise_std" value: 0.01 }
-  parameter { name: "plane_noise_std" value: 0.01 }
-  parameter { name: "voxel_size" value: 1 }
-  parameter { name: "max_voxels" value: 20000 }
-  parameter { name: "max_scans" value: 10 }
-  parameter { name: "min_points_per_plane" value: 5 }
-  parameter { name: "min_correspondences" value: 20 }
-  parameter { name: "max_points" value: 12000 }
-  parameter { name: "max_correspondence_distance" value: 0.3 }
-  parameter { name: "observed_singular_value" value: 1 }
-  parameter { name: "innovation_gate" value: 100 }
-  parameter { name: "max_scan_age" value: 0.2 }
-  parameter { name: "translation_correction_rate" value: 0.2 }
-  parameter { name: "rotation_correction_rate" value: 0.1 }
-  parameter { name: "velocity_correction_acceleration" value: 0.3 }
-  parameter { name: "anchor_variance_scale" value: 1 }
-  parameter { name: "correction_variance_scale" value: 2 }
-  parameter { name: "max_translation_correction" value: 2 }
-  parameter { name: "max_rotation_correction" value: 0.5 }
-  parameter { name: "max_velocity_correction" value: 2 }
-  parameter { name: "max_update_iterations" value: 2 }
-  parameter { name: "process_noise_psd_tolerance" value: 1e-12 }
-  parameter { name: "rotation_length" value: 1 }
-  graph {
-    # Internal owner handoff identity only; no public ODOM writer in this module.
-    output_topic: "/openloc/diagnostic/native_graph"
-    motion_error_model_id: ""
-    imu_sample_period_s: 0
-    maximum_error_dimension: 1024
-    maximum_memory_rows: 16384
-    maximum_snapshots: 512
-    history_duration_s: 2
-    odometry_stride: 10
-  }
+imu_topic: "/apollo/sensor/gnss/imu"
+imu_message_type: RAW_GNSS_IMU
+corrected_imu_body_frame_verified: false
+lidar_topic: "/apollo/sensor/lidar/PointCloud2"
+chassis_topic: "/apollo/canbus/chassis"
+gnss_topic: "/apollo/sensor/gnss/best_pose"
+gnss_heading_topic: "/apollo/sensor/gnss/heading"
+
+odometry_topic: "/apollo/localization/odom"
+localization_topic: "/apollo/localization/pose"
+status_topic: "/apollo/localization/status"
+odom_health_topic: "/apollo/localization/odom_health"
+gnss_health_topic: "/apollo/localization/gnss_health"
+global_alignment_topic: "/apollo/localization/global_alignment"
+global_alignment_health_topic: "/apollo/localization/global_alignment_health"
+scan2map_diagnostic_topic: "/apollo/localization/scan2map_diagnostic"
+query_odom2d_service: "/apollo/localization/query_odom2d_pose"
+get_relative_pose_service: "/apollo/localization/get_relative_pose"
+
+publish_tf: true
+publish_localization_estimate: true
+diagnostic_only: true
+
+clock_id: "unix"
+max_imu_age_s: 0.2
+max_lidar_age_s: 0.5
+max_chassis_age_s: 0.2
+future_tolerance_s: 0.02
+validity_horizon_s: 0.1
+
+frontend {
+  point_filter_num: 2
+  blind_m: 0.5
+  filter_size_surf_m: 0.5
+  filter_size_map_m: 0.5
+  det_range_m: 150.0
+  cube_side_length_m: 200.0
+  max_iteration: 4
+  extrinsic_est_en: false
+  gyr_cov: 0.1
+  acc_cov: 0.1
+  b_gyr_cov: 0.0001
+  b_acc_cov: 0.0001
+  lidar_point_cov: 0.001
+  imu_init_samples: 20
+  max_pending_clouds: 2
+  max_pending_imus: 4096
 }
-global {
-  odometry_topic: "/openloc/diagnostic/native_graph"
-  gnss_topic: "/apollo/sensor/gnss/best_pose"
-  output_topic: "/openloc/diagnostic/global"
-  reference_version: ""
-  content_id: ""
-  journal: ""
-  assume_gravity_aligned_odom: true
-  recorded_input: false
-  # Required by reused host; NOT substituted for native graph covariance.
-  diagnostic_position_sigma_m: 0.1
-  diagnostic_rotation_sigma_rad: 0.01
-  maximum_odometry_age_ms: 200
-  structured_gnss {
-    # Declare actual source time. GPS seconds need the verified epoch/leap offset.
-    utm_zone: 0
+
+wheel_degeneracy {
+  enable_wheel_fusion: true
+  enable_zupt: true
+  enable_nhc_on_degeneracy: true
+  wheel_speed_variance: 0.01
+  nhc_lateral_variance: 0.01
+  nhc_vertical_variance: 0.01
+  wheel_slip_diff_threshold_mps: 0.4
+  wheel_innovation_gate: 16.0
+  zupt_speed_threshold_mps: 0.02
+  zupt_gyro_threshold_radps: 0.02
+  zupt_accel_tolerance_mps2: 0.35
+  zupt_dwell_s: 0.3
+  zupt_required_samples: 15
+  zupt_velocity_variance: 0.0001
+  zupt_gyro_bias_variance: 0.0001
+  lidar_degeneracy_min_features: 40
+  lidar_degeneracy_eigenvalue_threshold: 25.0
+  lidar_wheel_velocity_diff_threshold_mps: 0.5
+  can_delay_s: 0.0
+  degraded_wheel_speed_variance: 0.0009
+  wheel_max_accel_mps2: 5.0
+  enable_online_wheel_scale: false
+  initial_wheel_scale: 1.0
+  enable_shadow_dr: true
+  shadow_residual_warn_m: 0.35
+  scan_process_timeout_ms: 100.0
+  zupt_freeze_ikdtree: true
+}
+
+buffer {
+  history_duration_ns: 10000000000
+  history_capacity: 4096
+  # Set from source cadence and consumer tolerance; zero is rejected.
+  maximum_interpolation_gap_ns: 0
+  calibration_yaw_warn_threshold_rad: 0.005236
+  calibration_yaw_check_min_speed_mps: 1.0
+  calibration_yaw_check_max_wz_radps: 0.05
+}
+
+global_alignment {
+  enabled: false
+  source_priority: GLOBAL_ALIGNMENT_SCAN2MAP
+  source_priority: GLOBAL_ALIGNMENT_RTK
+  source_priority: GLOBAL_ALIGNMENT_SDMAP_MATCH
+  source_holdover_s: 1.0
+  jump_translation_threshold_m: 3.0
+  jump_yaw_threshold_rad: 0.25
+  max_odom_query_age_s: 1.5
+  max_pending_scans: 2
+  rtk {
+    enabled: false
+    global_frame: "enu"
+    utm_zone: 50
     northern_hemisphere: true
-    origin_easting_m: 0
-    origin_northing_m: 0
-    preparation_id: ""
-    minimum_satellites: 12
-    maximum_horizontal_std_m: 0.3
-    maximum_differential_age_s: 3
-    fixed_stability_ns: 2000000000
-    maximum_gap_ns: 1500000000
-    maximum_measurement_age_ns: 2000000000
-    gnss_map_construction: UNKNOWN
-    position_graph_qualification {
-      uncertainty_model_id: ""
-      independence_evidence_id: ""
-      quality_valid: true
-      uncertainty_qualified: false
-      independent_of_local: false
-      independent_of_graph_sources: false
-    }
+    origin_easting_m: 0.0
+    origin_northing_m: 0.0
+    expected_baseline_length_m: 0.0
+    baseline_length_tolerance_m: 0.15
+    svd_min_chord_m: 3.0
+    svd_sigma_multiplier: 20.0
+    svd_max_window_samples: 40
+    odom_consistency_window_s: 2.0
   }
-  target_graph {
-    motion_error_model_id: ""
-    maximum_error_dimension: 1024
-    history_duration_ms: 2000
-    maximum_observation_age_ms: 1000
-    maximum_states: 100
-    solve_budget_ms: 20
-    verification_frames: 3
-    allow_uncalibrated_inputs: true
-    assume_deterministic_map: false
-    scan_voxel_m: 0.2
-    minimum_scan_points: 20
-    normal_neighbors: 6
-    # Sufficient-model declaration needs evidence; not statistical calibration.
-    motion_error_model_qualified: false
+  sdmap {
+    enabled: false
+    global_frame: "sdmap"
+    utm_zone: 50
+    northern_hemisphere: true
+    origin_easting_m: 0.0
+    origin_northing_m: 0.0
+    trajectory_window_m: 40.0
+    search_radius_m: 80.0
+    road_half_width_m: 3.5
+    map_uncertainty_m: 1.5
+    ambiguity_margin_m: 1.5
+    max_corridor_offset_m: 15.0
+    suppress_when_rtk_fixed: true
   }
-  online_map {
-    cloud_topic: ""
-    # Relative to common MapSelection's selected directory, never an absolute path.
-    map_pcd: ""
-    map_sha256: ""
-    initial_map_from_odom { x: 0 y: 0 z: 0 qx: 0 qy: 0 qz: 0 qw: 1 }
-    # Explicit global-only search seed, valid at the actual startup time.
-    hypothesis_minimum_ns: 0
-    hypothesis_maximum_ns: 0
-    hypothesis_odometry_session: ""
-    hypothesis_odometry_generation: 1
-    window_radius_m: 20
-    window_cell_m: 5
-    task_deadline_ms: 100
-    preparation_id: ""
-    gnss_map_construction: UNKNOWN
+  scan2map {
+    enabled: false
+    global_frame: "map"
+    enable_small_gicp: true
+    small_gicp_threads: 4
+  }
+  kalman {
+    enable_kalman_fusion: true
+    process_drift_xy_per_m: 0.015
+    process_drift_yaw_per_m: 0.002
+    process_drift_yaw_per_rad: 0.01
+    random_walk_xy_m_per_sqrt_m: 0.01
+    random_walk_yaw_rad_per_sqrt_m: 0.001
+    chi2_gate_2dof: 9.21
+    chi2_gate_3dof: 11.34
+    reanchor_min_duration_s: 2.0
+    reanchor_min_distance_m: 5.0
+    reanchor_odom_consistency_m: 0.3
+    max_coasting_distance_m: 200.0
+    skip_stationary_pos_only_when_tracking: true
+    allow_cross_frame_fusion: false
   }
 }

@@ -1,28 +1,35 @@
 # WheelOS Localization
 
-Independent `wheelos_localization` Bzlmod package. It owns the Apollo component
-under `modules/localization`, NDT and RTK components under
-`modules/ndt_localization` and `modules/rtk_localization`, and the OpenLoc
-estimator plus Cyber host support under `modules/localization/openloc` and
-`modules/localization/openloc_host`. OpenLoc remains a middleware-independent
-C++ library internally, not a separate Bzlmod package.
+Independent `wheelos_localization` Bzlmod package. It owns the unified
+in-process ODOM + multi-source global-alignment service under
+`modules/localization` and the legacy NDT/RTK components under
+`modules/ndt_localization` and `modules/rtk_localization`. Legacy `openloc/`,
+`openloc_host/`, and standalone `indoor_localization/` have been retired and
+consolidated into `modules/localization`.
 
-`modules/indoor_localization` provides indoor prior-map matching as a
-diagnostic-only Cyber package. It consumes FAST-LIO2 ODOM poses and registered
-clouds, and does not publish standard localization/TF or modify ODOM. Its
-same-run replay evidence is not independent accuracy or production
-qualification; see its [README](modules/indoor_localization/README.md).
+`modules/localization` is organized into two strictly separated layers:
+
+1. **`odom/`**: In-process FAST-LIO2 + rear-axle wheel IEKF (`odom/fast_lio2/`),
+   10-second `SlidingWindowOdomBuffer` (`odom/sliding_window_odom_buffer.{h,cc}`),
+   and consumer client/adapters (`odom/odom_client.{h,cc}`,
+   `odom/local_map_planning_adapter.h`).
+2. **`global_alignment/`**: Strictly read-only bypass multi-source alignment
+   (`GlobalAlignmentManager` + 3-DOF SE(2) `GlobalAlignmentKalmanFilter`)
+   fusing RTK (`RtkAlignmentSource`), Scan2Map (`global_alignment/scan2map/`
+   including its extracted registration & likelihood-field core), and SDMap
+   corridor matching (`SdMapAlignmentSource`) into a single `GlobalAlignment`
+   output (`odom2d_from_global` / `global_from_odom2d`) without ever correcting
+   or resetting ODOM.
 
 From the Apollo workspace, in the managed development container:
 
 ```bash
-bazel build --config=dev -c opt @wheelos_localization//modules/localization:liblocalization_component.so
-bazel test --config=dev -c opt @wheelos_localization//modules/localization/...
-bazel run --config=dev -c opt @wheelos_localization//:install_dir -- --destdir /path/to/sdk
+bazelisk build --config=dev -c opt @wheelos_localization//modules/localization:liblocalization_component.so
+bazelisk test --config=dev -c opt @wheelos_localization//modules/localization/...
+bazelisk run --config=dev -c opt @wheelos_localization//:install_dir -- --destdir /path/to/sdk
 ```
 
-See [component configuration and contracts](modules/localization/README.md)
-and [host build targets](modules/localization/openloc_host/BUILD).
+See [component configuration and contracts](modules/localization/README.md).
 The configuration template is deliberately non-runnable until configured.
 
 Like `transform`, this checkout is ignored by the product repository.

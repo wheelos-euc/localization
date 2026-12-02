@@ -1,0 +1,123 @@
+syntax = "proto2";
+
+package apollo.localization;
+
+import "wheelos_msgs/sensor_msgs/gnss.proto";
+
+// Decoupled evidence + decision health schemas for local ODOM, GNSS bypass
+// input, and unified GlobalAlignment bypass output. Uses proto2 so downstream
+// consumers retain explicit presence checks (`has_*()`).
+
+message OdomHealth {
+  enum Level {
+    OK = 0;            // Full-DOF healthy: LiDAR-IMU-wheel consistent.
+    DEGRADED = 1;      // Degraded axis maintained by wheel/NHC or ShadowDr.
+    INVALID = 2;       // Diverged, contradictory, or timed-out inputs.
+    INITIALIZING = 3;  // Stationary IMU/bias initialization in progress.
+  }
+
+  enum MotionState {
+    MOVING = 0;
+    STANDSTILL_PENDING = 1;
+    ZUPT_LOCKED = 2;
+  }
+
+  enum ReasonBit {
+    REASON_NONE = 0;
+    INPUT_TIMESTAMP_GAP = 1;    // 1 << 0: IMU/LiDAR drop or regression.
+    LOW_EFFECTIVE_POINTS = 2;   // 1 << 1: Too few matched scan features.
+    DEGENERATE_TRANS = 4;       // 1 << 2: Translational eigenvalue collapse.
+    DEGENERATE_ROT = 8;         // 1 << 3: Rotational eigenvalue collapse.
+    WHEEL_SLIP_OR_DIFF = 16;    // 1 << 4: Wheel slip or LIO/ShadowDr mismatch.
+    BIAS_OR_GRAVITY_ERR = 32;   // 1 << 5: Bias bound or gravity norm anomaly.
+    SHADOW_DR_FALLBACK = 64;    // 1 << 6: Active pure Wheel+IMU ShadowDr.
+    PROCESS_TIMEOUT = 128;      // 1 << 7: Scan processing exceeded budget.
+  }
+
+  optional double timestamp_sec = 1;
+  optional Level level = 2 [default = INITIALIZING];
+  optional MotionState motion_state = 3 [default = MOVING];
+  optional uint32 reason_mask = 4 [default = 0];
+
+  // Body-frame per-axis availability.
+  optional bool longitudinal_valid = 5 [default = false];
+  optional bool lateral_valid = 6 [default = false];
+  optional bool yaw_valid = 7 [default = false];
+
+  // Physical evidence for offline replay tuning and threshold calibration.
+  optional int32 effective_points = 10 [default = 0];
+  optional double mean_icp_residual = 11 [default = 0.0];
+  optional double min_eig_trans = 12 [default = 0.0];
+  optional double min_eig_rot = 13 [default = 0.0];
+  repeated double degenerate_dir_body = 14;  // [x, y, z] unit direction.
+  optional double shadow_pos_residual_500ms = 15 [default = 0.0];
+  optional double wheel_vx_residual = 16 [default = 0.0];
+  optional double nhc_vy_residual = 17 [default = 0.0];
+  optional double wheel_yawrate_residual = 18 [default = 0.0];
+  optional double max_imu_gap_ms = 19 [default = 0.0];
+  optional double process_time_ms = 20 [default = 0.0];
+  optional double dist_since_degraded_m = 21 [default = 0.0];
+}
+
+message GnssHealth {
+  enum FixType {
+    NONE = 0;
+    SINGLE = 1;
+    DGPS = 2;
+    FIXED = 4;
+    FLOAT = 5;
+  }
+
+  optional double timestamp_sec = 1;
+  optional FixType fix_type = 2 [default = NONE];
+  optional int32 num_sats = 3 [default = 0];
+  optional double hdop = 4 [default = 99.0];
+  optional double diff_age_sec = 5 [default = 99.0];
+  optional double reported_sigma_h = 6 [default = 99.0];
+  optional bool dual_antenna_heading_valid = 7 [default = false];
+  optional double baseline_length_err_m = 8 [default = 0.0];
+
+  // ODOM cross-check physical residuals.
+  optional double disp_consistency_err_m = 10 [default = 0.0];
+  optional double doppler_speed_err_mps = 11 [default = 0.0];
+  optional double heading_delta_err_rad = 12 [default = 0.0];
+  optional double est_time_offset_ms = 13 [default = 0.0];
+  // Diagnostic only. GNSS antenna displacement minus rotated ODOM antenna
+  // displacement over the reported window, in the projected global frame.
+  // An alignment estimate is required; ODOM and alignment may be correlated.
+  optional double odom_displacement_residual_e_m = 14;
+  optional double odom_displacement_residual_n_m = 15;
+  optional double odom_displacement_residual_window_s = 16;
+  optional apollo.drivers.gnss.GnssDiagnostics.Check
+      odom_vector_consistency = 17 [default = UNKNOWN];
+
+  optional bool usable_position = 20 [default = false];
+  optional bool usable_heading = 21 [default = false];
+  optional uint32 reason_mask = 22 [default = 0];
+  // Only driver events with the same measurement epoch. They remain
+  // Quality checks are diagnostic-only; a failed heading solution invalidates
+  // an older cached heading but does not reject position updates.
+  repeated apollo.drivers.gnss.GnssDiagnostics driver_diagnostics = 23;
+}
+
+message GlobalAlignmentHealth {
+  enum State {
+    UNINITIALIZED = 0;
+    CONVERGING = 1;  // Waiting for SVD window chord length.
+    TRACKING = 2;    // Actively tracking global alignment.
+    COASTING = 3;    // No fresh global source; propagating via ODOM.
+    LOST = 4;        // Coasting distance exceeded safe threshold.
+  }
+
+  optional double timestamp_sec = 1;
+  optional State state = 2 [default = UNINITIALIZED];
+  optional string global_frame = 3;
+  optional string active_source = 4;
+  optional double last_nis = 5 [default = 0.0];
+  optional double time_since_last_accept_sec = 6 [default = 0.0];
+  optional double dist_since_last_accept_m = 7 [default = 0.0];
+  repeated double global_from_odom2d_cov = 8;  // 3x3 row-major at local pivot.
+  optional bool jumped = 9 [default = false];
+  optional uint32 jump_count = 10 [default = 0];
+  optional bool sdmap_corridor_consistent = 11 [default = true];
+}

@@ -1,11 +1,10 @@
 module_config {
   module_library: "/apollo/bazel-bin/external/wheelos_localization+/modules/localization/liblocalization_component.so"
-  timer_components {
-    class_name: "OpenLocLocalizationComponent"
+  components {
+    class_name: "LocalizationComponent"
     config {
-      name: "openloc_localization"
+      name: "localization"
       config_file_path: "/apollo/pkgs/localization/modules/localization/conf/localization.pb.txt"
-      interval: 10
     }
   }
 }

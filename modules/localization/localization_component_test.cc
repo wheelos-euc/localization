@@ -10,30 +10,37 @@
 
 #include "tools/cpp/runfiles/runfiles.h"
 
+#include "cyber/common/file.h"
 #include "cyber/cyber.h"
 
-namespace apollo::localization::openloc {
+namespace apollo::localization::local_odom {
 namespace {
 
-TEST(LocalizationComponent, TemplateFailsInitializationBeforeSensorReaders) {
+TEST(LocalizationComponent, TemplateConfigParsesAndFailsDeploymentGate) {
   std::string error;
   std::unique_ptr<bazel::tools::cpp::runfiles::Runfiles> runfiles(
       bazel::tools::cpp::runfiles::Runfiles::CreateForTest(
           BAZEL_CURRENT_REPOSITORY, &error));
   ASSERT_NE(runfiles, nullptr) << error;
-  ASSERT_TRUE(cyber::Init("openloc_component_template_test"));
+  const std::string cfg_path = runfiles->Rlocation(
+      "wheelos_localization/modules/localization/conf/localization.pb.txt");
+
+  LocalizationConfig parsed;
+  ASSERT_TRUE(cyber::common::GetProtoFromFile(cfg_path, &parsed));
+  EXPECT_FALSE(parsed.deployment_configured());
+  EXPECT_FALSE(parsed.global_alignment().enabled());
+  EXPECT_EQ(parsed.global_alignment().source_priority_size(), 3);
+
+  ASSERT_TRUE(cyber::Init("localization_component_template_test"));
   {
-    auto component = std::make_shared<OpenLocLocalizationComponent>();
-    cyber::proto::TimerComponentConfig config;
-    config.set_name("openloc_component_template_test");
-    config.set_interval(10);
-    config.set_config_file_path(runfiles->Rlocation(
-        "wheelos_localization/modules/localization/conf/localization.pb.txt"));
+    auto component = std::make_shared<LocalizationComponent>();
+    cyber::proto::ComponentConfig config;
+    config.set_name("localization");
+    config.set_config_file_path(cfg_path);
     EXPECT_FALSE(component->Initialize(config));
-    component->Clear();
   }
   cyber::Clear();
 }
 
 }  // namespace
-}  // namespace apollo::localization::openloc
+}  // namespace apollo::localization::local_odom

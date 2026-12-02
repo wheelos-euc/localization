@@ -1,141 +1,102 @@
-# OpenLoc Apollo localization
+# Localization (`modules/localization`)
 
-This module contains the middleware-independent OpenLoc estimator in
-[`openloc`](openloc/BUILD) and integrates it through the bounded
-[`openloc_host`](openloc_host/BUILD) host libraries. One raw
-IMU/LiDAR owner produces continuous local motion; one explicitly selected
-`FixedLagGlobalAlignment` owner consumes its joint motion, shared-scan map
-matches and GNSS. Global corrections never feed back into local ODOM.
-No diagnostic-baseline fallback, second solver or GNSS-odometry substitution
-is used. No public relative-ODOM topic or planning/control integration is
-provided in this first version.
+`LocalizationComponent` is the single in-process localization service organized
+into two strictly isolated layers:
 
-## Inputs and outputs
+1. **ODOM Layer (`odom/`, dedicated real-time worker thread)**:
+   - **In-process FAST-LIO2 + Wheel IEKF (`odom/fast_lio2/`)**:
+     Consumes raw IMU (`100–200 Hz`), raw timed LiDAR `PointCloud` (`10–20 Hz`),
+     and `Chassis` rear-axle wheel speed / brake / gear (`100 Hz`), with
+     IMU-rate tail forward propagation (`<5 ms`), multi-criterion ZUPT,
+     directional Hessian (`H_p^T H_p`) + velocity-mismatch degeneracy fallback
+     with conditional NHC, interpolated scan-end wheel lookup, and zero-copy
+     deskewed `base_link` scan emission for bypass `scan2map`.
+   - **10-Second `SlidingWindowOdomBuffer` (`odom/sliding_window_odom_buffer.{h,cc}`)**:
+     Transforms L1 estimates to rear-axle FLU `base_link`, enforces ZUPT output
+     freeze with jump-free unlatch re-anchoring, integrates 3D relative deltas
+     onto the continuous road-tangent manifold (`odom_2d`) while preserving 3D
+     gravity-referenced `pitch`/`roll`, checks `<0.3 deg` straight-line yaw
+     alignment, and serves bounded `QueryOdom2dPose`, `QueryOdom3dPose`, and
+     `GetRelativePose` queries.
+2. **Global Alignment Bypass Layer (`global_alignment/`, dedicated bypass thread)**:
+   - Strictly read-only: queries `SlidingWindowOdomBuffer` at each global
+     observation's measurement time and never modifies, resets, or contaminates
+     FAST-LIO2 or `SlidingWindowOdomBuffer`.
+   - **Unified `GlobalAlignmentManager` + 3-DOF SE(2) Kalman Filter
+     (`global_alignment_manager.{h,cc}`, `global_alignment_kalman_filter.{h,cc}`)**:
+     Fuses same-frame `SCAN2MAP`, `RTK`, and `SDMAP_MATCH` observations with
+     ODOM distance-driven process noise, anisotropic road/sensor noise,
+     Mahalanobis chi-square outlier gating, M-of-N post-outage re-anchoring,
+     cross-frame isolation, and jump detection, publishing unified
+     `GlobalAlignment` (`odom2d_from_global`, `global_from_odom2d`, optional
+     6-DoF `global_from_odom3d`, and 3x3 posterior covariance) on
+     `/apollo/localization/global_alignment`.
+   - **`RtkAlignmentSource`**: GNSS + optional dual-antenna `Heading` + PROJ UTM +
+     antenna lever-arm removal + exact `QueryOdom3dPose` time alignment.
+     Position updates use the antenna lever directly; only a fresh dual-antenna
+     heading is an independent yaw observation. GNSS/ODOM vector residuals are
+     diagnostic, not a calibrated integrity decision.
+   - **`Scan2MapAlignmentSource` (`global_alignment/scan2map/`)**: Self-contained
+     prior-map registration and likelihood-field relocalization (`core/` +
+     `SubmapRelocalizer` + `SmallGicpFactory` + `TiledMap`); consumes in-process
+     `odom3d_from_base` and `deskewed_scan_base` directly and projects
+     `map_from_odom3d` at the latest ODOM anchor into tangent-plane
+     `T_odom2d_from_global`. ODOM-only ground predictions and rank-deficient
+     registration are not fused as independent map observations.
+   - **`SdMapAlignmentSource`**: Time-aligned UTM GNSS + antenna lever-arm
+     removal + SDMap polyline road-corridor snapping with anisotropic lateral/
+     longitudinal noise and segment-continuity hysteresis. Its current output
+     depends on the GNSS or filter search prior and is diagnostic-only when
+     Kalman fusion is enabled; it is not an independent filter measurement.
 
-| Channel/config | Type and contract |
-| --- | --- |
-| `local.imu_topic` | `apollo.drivers.gnss.Imu`: calibrated instantaneous FLU acceleration (including gravity) and angular rate; explicit source-to-Unix offset and frame |
-| `local.lidar_topic` | `apollo.drivers.PointCloud`: raw LiDAR-frame XYZ, ordered absolute per-point nanoseconds, scan-end measurement time; not compensated clouds |
-| `global.gnss_topic` | `apollo.drivers.gnss.GnssBestPose`: receiver status/uncertainty, explicit source clock, UTM projection and IMU-to-antenna lever arm |
-| Optional `structured_gnss.heading.topic` | `apollo.drivers.gnss.Heading`: independently configured dual-antenna baseline |
-| `/apollo/localization/pose` | `LocalizationEstimate`: absolute UTM rear-axle position, RFU-to-world quaternion, heading, velocity and angular rate |
-| `/apollo/localization/msf_status` | `LocalizationStatus`: initialization/unavailable/stale/error or diagnostic warning |
-| TF | Same measurement time, calibrated FLU body pose; common defaults to `map -> base_link` |
+## Downstream Integration (`local_map`, `local_planning`, `Control`)
 
-Output names are configurable and match NDT's standard interfaces. Do not run
-NDT/RTK and this module as simultaneous writers of the same pose/TF.
-`/apollo/sensor/gnss/odometry` is deliberately **not** a local-motion input:
-it is an absolute INS solution, not independent continuous ODOM.
+- **World Model (`world_model/local_map`) & Planning (`local_planning`)**:
+  Subscribe to `/apollo/localization/odom` (`LocalOdometryState`) via
+  `odom/odom_client.{h,cc}` and map directly via `odom/local_map_planning_adapter.h`.
+- **Control & VehicleStateProvider**:
+  `/apollo/localization/pose` (`LocalizationEstimate`) carries `odom_2d`
+  coordinates, Apollo-convention **RFU** orientation (preserving true 3D pitch
+  and roll alongside `heading_2d`), and RFU `angular_velocity_vrf` /
+  `linear_acceleration_vrf` required by `VehicleStateProvider::Update()`.
+- **TF**: Publishes `odom_2d -> base_link` (FLU) when `publish_tf: true`.
 
-The map PCD must use gravity-up, UTM-grid-aligned XYZ, with XY reduced by the
-configured `structured_gnss.origin_easting_m/origin_northing_m`. Its height is
-relative to `utm_origin_height_m`, in the explicitly named `vertical_datum`.
-The publisher restores these offsets. It does not infer a datum, perform
-geoid conversion, or rotate an arbitrary map into UTM.
-
-The selected calibration's `base_link` and rear-axle frame use
-**forward/left/up** axes. `vrp_frame` defaults to `base_link`: this requires the
-selected vehicle to place its body origin at the rear axle. Otherwise select
-the calibrated rear-axle FLU frame from that same static graph.
-Both orientation and the translational lever arm are applied. Rear-axle velocity includes
-`R_map_imu * (angular_velocity_imu x translation_imu_vrp)`, rather than simply
-copying IMU-origin velocity. Linear acceleration and uncertainty are omitted:
-the host does not supply qualified rear-axle acceleration/covariance.
-
-TF publishes `T_parent_base_link`, mapping body coordinates into the global
-parent. It retains FLU axes, while the standard `LocalizationEstimate` quaternion
-maps **RFU** into the global frame. That fixed axis conversion is applied only
-at the message boundary, not stored as a sensor calibration or copied into TF.
-The parent/child defaults are resolved from common's
-`localization_tf2_frame_id` / `localization_tf2_child_frame_id` (`map` /
-`base_link`); `world` is not an implicit alias for `map`. A different explicit
-parent requires the same physical UTM reference contract in every consumer.
-No invented `world -> map` or `map -> odom` identity is published.
-The future relative pipeline must replace this direct absolute-only TF edge
-with the single-owner `map -> odom -> base_link` tree, not add a competing edge.
-
-## Configuration and startup
+## Configuration, Build & Test
 
 [`conf/localization.pb.txt`](conf/localization.pb.txt) is intentionally
-non-runnable. Supply sensor selectors and site/algorithm values, then set
-`deployment_configured`. Common `MapSelection::GetSelectedMap` supplies the
-selected directory and map identity (the same KVDB/resource selection as NDT).
-`global.online_map.map_pcd` must be relative to that directory; absolute paths,
-parent traversal and symlinks escaping the selected directory are rejected.
+non-runnable (`deployment_configured: false`) until vehicle sensor IDs,
+static TF calibration, topics, and `maximum_interpolation_gap_ns` are configured.
+All sensors must share a synchronized hardware measurement clock (PTP/gPTP/PPS)
+without NTP steps, and `T_imu_base` / `T_imu_lidar` yaw error should be `<0.3 deg`.
 
-Common's `vehicle_calibration::Registry` selects the immutable calibration via
-`WHEELOS_ASSET_ROOT` and `WHEELOS_VEHICLE_PROFILE_KEY`, honoring its test-only and
-manifest-digest gates. `imu_sensor`, `lidar_sensor` and `gnss_sensor` are required
-sensor IDs or frames in that inventory; optional heading also requires
-`secondary_gnss_sensor`. Start the existing `StaticTransformComponent` for the
-same selected profile before localization. Bounded static-only `TransformQuery`
-lookups supply LiDAR-to-IMU, body/rear-axle-to-IMU, antenna lever arm and optional
-dual-antenna baseline. There is no module-local extrinsic YAML parser or
-dynamic/latest fallback.
-
-Deployment text deliberately omits host-required resolved fields. Only this
-parse permits partial messages; selection/TF resolution fills those fields,
-then full protobuf and runtime validation is mandatory. Inline extrinsics,
-resolved frame/calibration IDs and a manual map identity are rejected, not
-silently overridden. Changing the selected map or vehicle profile requires a
-coordinated restart; there is no hot reload.
-
-Startup rejects absent configuration, mismatched local/global calibrations,
-unsupported recorded-clock/reset modes, missing maps, bad hashes and existing
-journals before creating sensor readers. Runtime source gaps (when enabled),
-invalid sensor fields and worker failures become terminal errors; restart with
-a fresh session and fresh journal paths after correcting the cause.
-
-Required deployment inputs:
-
-- Actual raw topics, selected sensor IDs, source clocks and IMU noise/sample
-  period. Rigid transforms and frames come only from common/static TF.
-- Versioned bounded PCD, SHA256, UTM zone/hemisphere/origin and height datum.
-  NDT tiled maps are **not** accepted directly. The reused map loader accepts
-  uncompressed float XYZ/XYZI PCD up to 128 MiB and two million points.
-- Explicit global-only startup `initial_map_from_odom` hypothesis, its Unix
-  validity interval, and matching local session/generation. This seeds map
-  search only; it cannot initialize local ODOM. GNSS XY alone does not establish
-  the full absolute pose.
-- Native motion model identity and sufficient-model declaration; GNSS
-  uncertainty/dependency evidence; deterministic-map and absent GNSS/map
-  construction dependency declarations. Do not turn unknown dependencies into
-  independent factors merely to enable publication.
-- New writable journal paths and scenario-appropriate queue/history/solve
-  budgets. The template's numeric profile is not a calibrated vehicle profile.
-
-Build in the managed dev container as the mapped invoking user:
+Build and test inside the managed dev container:
 
 ```bash
-bazel build --config=dev -c opt @wheelos_localization//modules/localization:liblocalization_component.so
-bazel test --config=dev -c opt @wheelos_localization//modules/localization/... \
-  --test_env=CYBER_PATH=/apollo/pkgs/core/cyber --test_output=errors
+bazelisk build --config=dev -c opt \
+  @wheelos_localization//modules/localization:liblocalization_component.so \
+  @wheelos_localization//modules/localization:scan2map_tile \
+  @wheelos_localization//modules/localization:scan2map_replay
+bazelisk test --config=dev -c opt \
+  @wheelos_localization//modules/localization:fast_lio2_wheel_estimator_test \
+  @wheelos_localization//modules/localization:sliding_window_odom_buffer_test \
+  @wheelos_localization//modules/localization:global_alignment_manager_test \
+  @wheelos_localization//modules/localization:scan2map_alignment_test \
+  @wheelos_localization//modules/localization:submap_relocalizer_test \
+  @wheelos_localization//modules/localization:tiled_map_test \
+  @wheelos_localization//modules/localization:localization_component_test \
+  --test_env=CYBER_PATH=/apollo/pkgs/core/cyber \
+  --test_env=WHEELOS_RUNTIME_ROOT=/apollo/pkgs/core/cyber \
+  --test_output=errors
 ```
 
-After configuration, the Cyber entrypoint is
-`cyber_launch start /apollo/pkgs/localization/modules/localization/launch/localization.launch`.
-The DAG timer samples output every 10 ms; it does not extrapolate states or
-guarantee a 100 Hz fresh estimate. Worker threads own local and global compute.
-Internal graph packets are passed in-process, not published as public ODOM.
+## Qualification Boundary
 
-## Availability boundary
-
-Only fresh, full absolute graph poses with exact matching local source
-time/sequence/epoch produce `LocalizationEstimate` and TF. Uninitialized,
-horizontal-only, stale, failed or unmatched results publish status only.
-Held samples do not refresh measurement time or repeat TF.
-
-The reused native graph/ICP pipeline remains **diagnostic-only and uncalibrated**.
-Published poses carry warning status and explicitly non-good MSF quality; they
-are never labeled `OK`, normal or trustworthy. Loss of full-pose evidence
-suppresses absolute output even when local ODOM continues. Existing graph
-capacity/model-admission limits remain visible, not replaced with configured
-covariance. Raw dataset accuracy, real-time operation, vehicle deployment,
-and planning/control acceptance are not established by this integration.
-
-## Dependencies
-
-The estimator and its host integration are built within the
-`wheelos_localization` module. Eigen and GTSAM are declared by that module;
-host sources under `modules/localization/openloc_host` are part of the same
-package.
+Unit and synthetic tests verify frame math, lever-arm compensation, ZUPT lock/
+unlatch, degeneracy NHC fallback, interpolation bounds, `VehicleStateProvider`
+compatibility, and multi-source global alignment arbitration. Output remains
+marked `diagnostic_only: true` until validated against target-vehicle sensor
+recordings, clock-sync audits, and closed-loop control/planning runs.
+Driver diagnostics are attached to GNSS health only for exactly matching
+measurement epochs; they do not authorize or reject fusion. Receiver quality,
+independently calibrated thresholds and clock offset, and correlations between
+global sources remain deployment concerns.
